@@ -32,7 +32,7 @@ module Invoicehn
     def initialize(correlative:, issuer:, customer:, authorization:, line_items:,
                    issue_date: nil, currency: "HNL", exchange_rate: nil,
                    status: STATUS_ISSUED, annulment_reason: nil, annulled_at: nil,
-                   notes: nil, reference: nil, motivo: nil)
+                   notes: nil, reference: nil, motivo: nil, prices_include_isv: false)
       @correlative   = correlative.is_a?(Correlative) ? correlative : Correlative.parse(correlative)
       @issuer        = issuer
       @customer      = customer
@@ -47,6 +47,7 @@ module Invoicehn
       @notes         = notes.to_s.strip
       @reference     = coerce_reference(reference)
       @motivo        = motivo.to_s.strip
+      @prices_include_isv = prices_include_isv ? true : false
 
       if !note? && (@reference || !@motivo.empty?)
         raise ValidationError,
@@ -54,12 +55,23 @@ module Invoicehn
               "(Arts. 26 y 28 num. 3 y 4); #{@correlative} es #{document_name}"
       end
 
-      @summary = TaxSummary.new(@line_items, currency: @currency)
+      @summary = TaxSummary.new(@line_items, currency: @currency, prices_include_isv: @prices_include_isv)
       freeze
     end
 
     # The per-rate breakdown required by Art. 11 num. 1 lit. g) h) i) and l).
     attr_reader :summary
+
+    # True when the lines' prices and discounts already include ISV (the shelf
+    # price a consumer pays). See TaxSummary for how base and tax are derived.
+    def prices_include_isv? = @prices_include_isv
+
+    # The value of one line as printed in the detail: with prices that include
+    # ISV, what the consumer pays for it, rounded to centavos; otherwise its
+    # taxable base. LineItem#isv and #total assume prices without ISV.
+    def line_value(item)
+      @prices_include_isv ? item.taxable_base.round_statutory : item.taxable_base
+    end
 
     def subtotal  = @summary.subtotal
     def discount  = @summary.discount
@@ -145,7 +157,8 @@ module Invoicehn
         "annulled_at" => @annulled_at&.iso8601,
         "notes" => @notes,
         "reference" => @reference&.to_h,
-        "motivo" => (@motivo unless @motivo.empty?)
+        "motivo" => (@motivo unless @motivo.empty?),
+        "prices_include_isv" => (true if @prices_include_isv)
       }.compact
     end
 
@@ -164,7 +177,8 @@ module Invoicehn
         annulled_at: hash["annulled_at"],
         notes: hash["notes"],
         reference: DocumentReference.from_h(hash["reference"]),
-        motivo: hash["motivo"]
+        motivo: hash["motivo"],
+        prices_include_isv: hash["prices_include_isv"] == true
       )
     end
 
@@ -181,7 +195,7 @@ module Invoicehn
         issue_date: @issue_date, currency: @currency, exchange_rate: @exchange_rate,
         status: @status, annulment_reason: @annulment_reason,
         annulled_at: @annulled_at, notes: @notes, reference: @reference,
-        motivo: @motivo, **changes
+        motivo: @motivo, prices_include_isv: @prices_include_isv, **changes
       )
     end
 

@@ -51,11 +51,12 @@ module Invoicehn
     #   documento" (Arts. 26 and 28 num. 4).
     def issue(customer:, line_items:, identifier: DEFAULT_IDENTIFIER, currency: "HNL",
               exchange_rate: nil, notes: nil, issue_date: Invoicehn.today,
-              reference: nil, motivo: nil)
+              reference: nil, motivo: nil, prices_include_isv: nil)
       issuer = @store.issuer
       raise NoAuthorization, "no se ha configurado el emisor; ejecute «invoicehn setup»" if issuer.nil?
 
-      reference = resolve_reference(reference, customer)
+      reference, original = resolve_reference(reference, customer)
+      prices_include_isv = price_mode(prices_include_isv, original)
 
       @sequence.allocate(identifier) do |correlative|
         authorization = pick_authorization(identifier, correlative, issue_date)
@@ -71,7 +72,8 @@ module Invoicehn
           exchange_rate: exchange_rate,
           notes: notes,
           reference: reference,
-          motivo: motivo
+          motivo: motivo,
+          prices_include_isv: prices_include_isv
         )
 
         document.validate!(on: issue_date)
@@ -185,8 +187,9 @@ module Invoicehn
 
     # Turns what the caller passed into a DocumentReference, cross-checking it
     # against the original when the store holds it.
+    # Returns the reference and, when the store holds it, the original document.
     def resolve_reference(reference, customer)
-      return nil if reference.nil?
+      return [nil, nil] if reference.nil?
 
       if reference.is_a?(DocumentReference)
         original = @store.exists?(reference.correlative) ? @store.find(reference.correlative) : nil
@@ -197,7 +200,22 @@ module Invoicehn
       end
 
       check_original!(original, customer) if original
-      reference
+      [reference, original]
+    end
+
+    # A note adjusts the amounts of the document it applies to, so it uses the
+    # same kind of prices: crediting a L 10.00 shelf price as if it excluded ISV
+    # would credit L 11.50. Left unspecified, a note inherits the original's
+    # mode; stated, it must match it. Without an original in the store, the
+    # caller's choice stands (default: prices without ISV).
+    def price_mode(requested, original)
+      return requested ? true : false if original.nil?
+      return original.prices_include_isv? if requested.nil?
+      return requested if requested == original.prices_include_isv?
+
+      raise ValidationError,
+            "#{original.correlative} se emitió con precios #{original.prices_include_isv? ? "con" : "sin"} ISV " \
+            "incluido; la nota debe usar el mismo modo"
     end
 
     def check_reference_matches!(reference, original)

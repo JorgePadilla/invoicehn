@@ -38,6 +38,11 @@ module Invoicehn
       RECEIVER_FIELDS = ["Recibido por (nombres y apellidos)", "Identidad o documento de identificación",
                          "Firma"].freeze
 
+      # Printed above the detail when the prices include ISV, so a reader knows
+      # why the detail and the summary (which shows bases) differ.
+      INCLUDED_LEGEND = "Precios y descuentos del detalle con ISV incluido; " \
+                        "el resumen muestra los importes sin ISV."
+
       def self.title_for(invoice) = TITLES.fetch(invoice.document_type, invoice.document_name.upcase)
 
       def self.copy_legend(invoice, copy)
@@ -174,7 +179,9 @@ module Invoicehn
 
       # Art. 11 num. 1 lit. d), e), f) and l).
       def line_items_block
-        lines = [header_row, rule("·")]
+        lines = []
+        lines += wrap(INCLUDED_LEGEND) if @invoice.prices_include_isv?
+        lines += [header_row, rule("·")]
 
         @invoice.line_items.each do |item|
           lines += item_rows(item)
@@ -202,7 +209,7 @@ module Invoicehn
                     trim_quantity(item.quantity),
                     item.unit_price.to_fixed,
                     item.discount.to_fixed,
-                    item.taxable_base.to_fixed)]
+                    @invoice.line_value(item).to_fixed)]
 
         rows += rest.map { |line| "  #{line}" }
         rows << "  (#{item.treatment.label})"

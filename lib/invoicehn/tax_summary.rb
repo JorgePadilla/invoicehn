@@ -26,6 +26,27 @@ module Invoicehn
   # rate times the printed subtotal, and that discrepancy is exactly what an
   # auditor would question. The choice is recorded here because it is a reading
   # of an open point, not a settled rule.
+  #
+  # == Prices that already include ISV
+  #
+  # With +prices_include_isv: true+ the unit prices and discounts of the lines
+  # are amounts the consumer pays, ISV included — the shelf price of a shop.
+  # Each line's value (quantity × price − discount) is rounded to centavos, and
+  # per rate:
+  #
+  #   total = sum of the line values
+  #   base  = total ÷ (1 + rate), rounded under Art. 9
+  #   ISV   = total − base
+  #
+  # so the invoice total always equals the sum of the prices charged. ISV is
+  # the remainder, and it equals the Art. 9 rounding of the tax contained in
+  # the price (total × rate ÷ (1 + rate)): test/test_isv_included.rb checks it
+  # for every amount up to L 1,000.00. The cost of that guarantee is that the
+  # printed ISV can differ by one centavo from the printed rate times the
+  # printed base.
+  #
+  # The bucket's +gross+ and +discount+ are shown without ISV, like +base+, so
+  # the printed summary still adds up: Subtotal − Descuentos + ISV = TOTAL.
   class TaxSummary
     # One row of the breakdown: everything the document must show for a single
     # tax treatment.
@@ -49,11 +70,14 @@ module Invoicehn
 
     attr_reader :currency, :buckets
 
-    def initialize(line_items, currency: "HNL")
+    def initialize(line_items, currency: "HNL", prices_include_isv: false)
       @currency = currency
+      @prices_include_isv = prices_include_isv ? true : false
       @buckets = build_buckets(Array(line_items))
       freeze
     end
+
+    def prices_include_isv? = @prices_include_isv
 
     # Only the treatments actually present, in the order the law lists them
     # (exento, exonerado, gravado 0%, then the taxed rates).
@@ -98,10 +122,11 @@ module Invoicehn
         "buckets" => present_buckets.map(&:to_h),
         "gross" => gross.to_h,
         "discount" => discount.to_h,
+        "prices_include_isv" => (true if @prices_include_isv),
         "subtotal" => subtotal.to_h,
         "isv_total" => isv_total.to_h,
         "total" => total.to_h
-      }
+      }.compact
     end
 
     private
@@ -109,6 +134,7 @@ module Invoicehn
     def build_buckets(line_items)
       TaxTreatment.all.map do |treatment|
         lines = line_items.select { |item| item.treatment == treatment }
+        next included_bucket(treatment, lines) if @prices_include_isv
 
         gross    = Money.sum(lines.map(&:gross), currency: @currency).round_statutory
         discount = Money.sum(lines.map(&:discount), currency: @currency).round_statutory
@@ -120,6 +146,22 @@ module Invoicehn
 
         Bucket.new(treatment: treatment, gross: gross, discount: discount, base: base, isv: isv).freeze
       end.freeze
+    end
+
+    # Prices with ISV included: the tax is taken out of the amount paid, never
+    # added to it. Every figure stays a BigDecimal; division keeps full
+    # precision until #round_statutory.
+    def included_bucket(treatment, lines)
+      divisor = BigDecimal(1) + treatment.rate
+
+      total = Money.sum(lines.map { |item| item.taxable_base.round_statutory }, currency: @currency)
+      gross_paid = Money.sum(lines.map { |item| item.gross.round_statutory }, currency: @currency)
+
+      base  = (total / divisor).round_statutory
+      isv   = total - base
+      gross = (gross_paid / divisor).round_statutory
+
+      Bucket.new(treatment: treatment, gross: gross, discount: gross - base, base: base, isv: isv).freeze
     end
 
     def sum_of(field)

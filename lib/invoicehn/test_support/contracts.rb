@@ -119,6 +119,22 @@ module Invoicehn
         store&.delete_document(document) if document
       end
 
+      # A document whose prices include ISV must come back with the flag; a
+      # store that drops it recomputes the totals with ISV on top.
+      def test_store_contract_keeps_prices_that_include_isv
+        store = contract_store
+        document = contract_sample_document(authorization: contract_authorization(store), prices_include_isv: true)
+        store.save_document(document)
+
+        found = store.find(document.correlative)
+
+        assert_predicate found, :prices_include_isv?
+        assert_equal document.total, found.total
+        assert_equal document.to_h, found.to_h
+      ensure
+        store&.delete_document(document) if document
+      end
+
       # Art. 41 — the annulled form replaces the record; the number stays.
       def test_store_contract_keeps_the_annulled_form
         store = contract_store

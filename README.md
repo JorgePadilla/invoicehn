@@ -265,7 +265,8 @@ Las firmas exactas:
 ```ruby
 Invoicehn::Issuance#issue(customer:, line_items:, identifier: "000-001-01",
                           currency: "HNL", exchange_rate: nil, notes: nil,
-                          issue_date: Invoicehn.today, reference: nil, motivo: nil)
+                          issue_date: Invoicehn.today, reference: nil, motivo: nil,
+                          prices_include_isv: nil)
 Invoicehn::Issuance#issue_credit_note(reference:, motivo:, customer:, line_items:,
                                       identifier: "000-001-06", **opciones_de_issue)
 Invoicehn::Issuance#issue_debit_note(reference:, motivo:, customer:, line_items:,
@@ -345,6 +346,49 @@ bruto le cobraría de más al cliente.
 La línea de descuentos aparece siempre, con o sin descuento: el Acuerdo 725-2018
 la agregó como **Art. 10 num. 10** ("Descuentos y rebajas otorgados"), es decir
 como requisito **del formato**, además de los literales l) y j) del Art. 11.
+
+### Precios con ISV incluido
+
+**Ley del ISV, Artículo 7:** *"Cuando se trate de venta de mercaderías o de
+prestación de servicios al consumidor final, el impuesto será incluido en el
+precio final de bienes y servicios objeto de la venta o transacción."*
+
+Un punto de venta trabaja con el precio de góndola, que ya trae el ISV. Si se
+saca la base (L 10.00 ÷ 1.15 = L 8.70) y se vuelve a gravar, la factura cobra
+L 10.01. Con `prices_include_isv: true` los precios y descuentos de las líneas
+son lo que paga el consumidor, y por tarifa:
+
+| | |
+|---|---|
+| total | suma de los valores de las líneas, cada uno redondeado al centavo |
+| base | total ÷ (1 + tasa), con el redondeo del Art. 9 |
+| ISV | total − base |
+
+```ruby
+issuance.issue(customer: Invoicehn::Customer::ConsumidorFinal.new,
+               line_items: [Invoicehn::LineItem.new(description: "Arroz 5 lb", quantity: 1,
+                                                     unit_price: Invoicehn::Money.new("10.00"),
+                                                     treatment: :gravado_15)],
+               prices_include_isv: true)
+# => base L 8.70, ISV L 1.30, TOTAL L 10.00
+```
+
+El total siempre es la suma de lo cobrado, y el ISV es el redondeo del Art. 9
+del impuesto contenido en el precio (total × tasa ÷ (1 + tasa)); una prueba lo
+recorre para cada monto hasta L 1,000.00 en las dos tasas. El costo: el ISV
+impreso puede diferir en un centavo de la tasa por la base impresa.
+
+El detalle muestra los precios con ISV y lo dice en una leyenda; el resumen
+muestra subtotal, descuentos y bases sin ISV, de modo que sigue sumando:
+Subtotal − Descuentos + ISV = TOTAL. `Invoice#line_value(item)` da el valor de
+cada línea tal como se imprime; `LineItem#isv` y `#total` suponen precios sin
+ISV. Los documentos emitidos sin la opción se guardan y se imprimen igual que
+antes.
+
+Una nota de crédito o de débito usa el mismo modo que la factura a la que se
+aplica: si se omite `prices_include_isv` y la factura está en el store, lo
+hereda; si se indica y no coincide, se rechaza. Acreditar un precio de góndola
+de L 10.00 como si no incluyera ISV acreditaría L 11.50.
 
 ### El CAI y el RTN se validan con prudencia
 

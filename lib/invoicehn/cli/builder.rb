@@ -26,7 +26,10 @@ module Invoicehn
           # document in the store, or {correlative, cai, issue_date} for one
           # issued elsewhere — Arts. 26 and 28 num. 3 and 4.
           reference: build_reference(data["reference"]),
-          motivo: data["motivo"]
+          motivo: data["motivo"],
+          # true when unit_price and discount are shelf prices with ISV included.
+          # Notes inherit the original's mode when the key is absent.
+          prices_include_isv: (data["prices_include_isv"] == true if data.key?("prices_include_isv"))
         )
       end
 
