@@ -5,6 +5,35 @@ Este proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [0.3.0] — 2026-12-05
+
+Precios con ISV incluido, para puntos de venta que trabajan con el precio de
+góndola.
+
+### Agregado
+
+- **Precios con ISV incluido** (`prices_include_isv: true` en `Invoice.new`,
+  `Issuance#issue` y las notas, y `"prices_include_isv": true` en el JSON de
+  `invoicehn issue -f`). Ley del ISV Art. 7 (`doc/fuentes/ley_isv.pdf`): al
+  consumidor final *"el impuesto será incluido en el precio final"*. Por tarifa,
+  base = total ÷ (1 + tasa) con el redondeo del Art. 9 e ISV = total − base, de
+  modo que el total es la suma de los precios cobrados: un producto de L 10.00
+  ya no se factura como L 10.01. Cada línea se redondea al centavo antes de
+  sumarse. El resumen muestra bruto y descuento sin ISV para que Subtotal −
+  Descuentos + ISV = TOTAL, y el detalle lleva una leyenda. Nuevo
+  `Invoice#line_value`. Sin la opción, el cálculo y el JSON guardado no cambian.
+- **Las notas usan el modo de la factura.** Una Nota de Crédito o de Débito sin
+  `prices_include_isv` hereda el modo de la factura a la que se aplica si está
+  en el store; si se indica y no coincide, se rechaza. Sin esto, devolver un
+  producto de L 10.00 con precio incluido acreditaría L 11.50.
+- **Contrato del store:** `StoreContract` verifica que un documento con precios
+  con ISV incluido vuelva del store con el modo y el mismo total.
+
+### Cambiado
+
+- `Issuance#issue` acepta `prices_include_isv:` con valor por omisión `nil`
+  (precios sin ISV, o el modo de la factura original en las notas).
+
 ## [0.2.0] — 2026-10-10
 
 Notas de Crédito y de Débito, la tabla de códigos reformada, y correcciones
