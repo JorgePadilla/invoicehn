@@ -142,6 +142,8 @@ module Invoicehn
 
       # Art. 11 num. 1 lit. d) e) f) and l).
       def line_items_section(pdf)
+        pdf.text(e(Text::INCLUDED_LEGEND), size: BODY_SIZE) if @invoice.prices_include_isv?
+
         header = ["Descripción", "Cant.", "V. unitario", "Descuento", "Tratamiento", "Valor"].map { |h| e(h) }
         rows = @invoice.line_items.map do |item|
           [
@@ -150,7 +152,7 @@ module Invoicehn
             item.unit_price.to_fixed,
             item.discount.to_fixed,
             e(item.treatment.label),
-            item.taxable_base.to_fixed
+            @invoice.line_value(item).to_fixed
           ]
         end
 

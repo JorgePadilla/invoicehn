@@ -47,6 +47,10 @@ module Invoicehn
     # it rounds once per rate on the summed base, so that the printed ISV equals
     # the printed rate times the printed subtotal. This is offered for line-level
     # display and reconciliation only.
+    #
+    # Valid only when unit prices exclude ISV. On an invoice whose prices
+    # include it (Invoice#prices_include_isv?), the line's value is
+    # #taxable_base and its tax is part of it; use Invoice#line_value.
     def isv = (taxable_base * @treatment.rate).round_statutory
 
     def total = taxable_base + isv
