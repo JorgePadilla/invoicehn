@@ -33,6 +33,11 @@ module Invoicehn
       exists?: [1, []]
     }.freeze
 
+    # Methods a store may answer; when it does, their signature is checked.
+    OPTIONAL_STORE_CONTRACT = {
+      credit_notes_for: [1, []]
+    }.freeze
+
     SEQUENCE_CONTRACT = {
       allocate: [1, []],
       peek: [1, []],
@@ -53,7 +58,11 @@ module Invoicehn
     end
 
     class << self
-      def assert_store_contract(store) = assert_contract(store, STORE_CONTRACT, "store")
+      def assert_store_contract(store)
+        optional = OPTIONAL_STORE_CONTRACT.select { |name, _| store.respond_to?(name) }
+        assert_contract(store, STORE_CONTRACT.merge(optional), "store")
+      end
+
       def assert_sequence_contract(sequence) = assert_contract(sequence, SEQUENCE_CONTRACT, "sequence")
       def assert_ledger_contract(ledger) = assert_contract(ledger, LEDGER_CONTRACT, "ledger")
 

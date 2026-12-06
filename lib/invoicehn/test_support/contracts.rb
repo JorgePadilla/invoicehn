@@ -171,6 +171,54 @@ module Invoicehn
         store&.delete_document(note) if note
       end
 
+      # Since 0.4.0 a Nota de Crédito may carry a rounding adjustment on its
+      # lines and the closing base and ISV of a rate. A store that drops them
+      # reloads the note with other figures than the ones printed.
+      def test_store_contract_keeps_a_notes_settlement
+        store = contract_store
+        auth = store.active_authorization(contract_note_identifier, next_sequence: nil, on: Invoicehn.today)
+        skip "sin autorización para #{contract_note_identifier}" unless auth
+
+        reference = DocumentReference.new(correlative: "#{contract_identifier}-00000001", cai: "CAI-CONTRATO",
+                                          issue_date: Invoicehn.today)
+        lines = [LineItem.new(description: "Prueba de contrato", quantity: BigDecimal("0.25"),
+                              unit_price: Money.new("33.33"), treatment: :gravado_15, adjustment: Money.new("0.01"))]
+        note = Invoice.new(correlative: auth.range_end, issuer: contract_sample_issuer,
+                           customer: Customer::Taxpayer.new(name: "Cliente de Contrato, S.A.", rtn: "05019005123456"),
+                           authorization: auth, line_items: lines, issue_date: Invoicehn.today,
+                           reference: reference, motivo: "Devolución", prices_include_isv: true,
+                           rate_closing: { gravado_15: { base: Money.new("7.26"), isv: Money.new("1.08") } })
+        store.save_document(note)
+        found = store.find(note.correlative)
+
+        assert_equal Money.new("0.01"), found.line_items.first.adjustment
+        assert_equal Money.new("7.26"), found.summary.bucket_for(:gravado_15).base
+        assert_equal note.to_h, found.to_h
+      ensure
+        store&.delete_document(note) if note
+      end
+
+      # Optional: a store that answers credit_notes_for must list the notes
+      # that point at the Factura, so Issuance can settle the next one.
+      def test_store_contract_lists_the_credit_notes_of_a_factura
+        store = contract_store
+        skip "el store no responde a credit_notes_for (opcional)" unless store.respond_to?(:credit_notes_for)
+        auth = store.active_authorization(contract_note_identifier, next_sequence: nil, on: Invoicehn.today)
+        skip "sin autorización para #{contract_note_identifier}" unless auth
+
+        factura = contract_sample_document(authorization: contract_authorization(store))
+        store.save_document(factura)
+        note = contract_sample_document(authorization: auth, reference: DocumentReference.from_document(factura),
+                                        motivo: "Devolución")
+        store.save_document(note)
+
+        listed = store.credit_notes_for(factura.correlative).map { |doc| doc.correlative.to_s }
+        assert_includes listed, note.correlative.to_s
+      ensure
+        store&.delete_document(note) if note
+        store&.delete_document(factura) if factura
+      end
+
       def contract_note_identifier = "#{contract_identifier.split("-")[0, 2].join("-")}-06"
     end
 

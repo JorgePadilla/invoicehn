@@ -140,6 +140,14 @@ module Invoicehn
         pdf.move_down 8
       end
 
+      # The description, with a note line's rounding adjustment after it.
+      def described(item)
+        return item.description unless item.adjusted?
+
+        sign = "+" if item.adjustment.positive?
+        "#{item.description} (ajuste por redondeo #{sign}#{item.adjustment.to_fixed})"
+      end
+
       # Art. 11 num. 1 lit. d) e) f) and l).
       def line_items_section(pdf)
         pdf.text(e(Text::INCLUDED_LEGEND), size: BODY_SIZE) if @invoice.prices_include_isv?
@@ -147,7 +155,7 @@ module Invoicehn
         header = ["Descripción", "Cant.", "V. unitario", "Descuento", "Tratamiento", "Valor"].map { |h| e(h) }
         rows = @invoice.line_items.map do |item|
           [
-            e(item.description),
+            e(described(item)),
             item.quantity.frac.zero? ? item.quantity.to_i.to_s : item.quantity.to_s("F"),
             item.unit_price.to_fixed,
             item.discount.to_fixed,

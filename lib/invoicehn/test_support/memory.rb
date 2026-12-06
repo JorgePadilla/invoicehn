@@ -66,6 +66,13 @@ module Invoicehn
       end
 
       def exists?(correlative) = @documents.key?(correlative.to_s)
+
+      # Optional since 0.4.0: lets Issuance check and settle Notas de Crédito
+      # against the Factura (CreditBalance).
+      def credit_notes_for(correlative)
+        @documents.values.map { |hash| Invoice.from_h(hash) }
+                  .select { |doc| doc.credit_note? && doc.reference&.correlative.to_s == correlative.to_s }
+      end
     end
 
     # The counter per identifier. The block runs inside the lock and the

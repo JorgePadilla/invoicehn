@@ -112,6 +112,12 @@ module Invoicehn
         Dir.glob(File.join(@config.documents_dir, "*", "*", "#{correlative}.json")).any?
       end
 
+      # The Notas de Crédito whose reference is `correlative`, annulled ones
+      # included (CreditBalance leaves those out).
+      def credit_notes_for(correlative)
+        all.select { |doc| doc.credit_note? && doc.reference&.correlative.to_s == correlative.to_s }
+      end
+
       # Documents in chronological order, which is the order Art. 43 requires
       # them to be kept in.
       def all(from: nil, to: nil)
