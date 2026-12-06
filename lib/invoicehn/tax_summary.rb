@@ -47,6 +47,17 @@ module Invoicehn
   #
   # The bucket's +gross+ and +discount+ are shown without ISV, like +base+, so
   # the printed summary still adds up: Subtotal − Descuentos + ISV = TOTAL.
+  #
+  # == Closing a rate (notes only)
+  #
+  # Each Nota de Crédito splits its own total into base and ISV, so a sale
+  # returned in several notes can leave base and ISV one centavo away from the
+  # Factura's even when the totals match. +closing+ carries, per treatment, the
+  # base and ISV of the note that returns the last of that rate: what the
+  # Factura showed minus what the earlier notes credited (CreditBalance). With
+  # prices that include ISV the closing base + ISV must equal the bucket's total,
+  # so only the split changes; without ISV, the closing figures replace the
+  # computed ones.
   class TaxSummary
     # One row of the breakdown: everything the document must show for a single
     # tax treatment.
@@ -70,9 +81,12 @@ module Invoicehn
 
     attr_reader :currency, :buckets
 
-    def initialize(line_items, currency: "HNL", prices_include_isv: false)
+    # @param closing [Hash{Symbol => Hash}] treatment key => { base: Money,
+    #   isv: Money }, see "Closing a rate".
+    def initialize(line_items, currency: "HNL", prices_include_isv: false, closing: {})
       @currency = currency
       @prices_include_isv = prices_include_isv ? true : false
+      @closing = closing || {}
       @buckets = build_buckets(Array(line_items))
       freeze
     end
@@ -134,18 +148,40 @@ module Invoicehn
     def build_buckets(line_items)
       TaxTreatment.all.map do |treatment|
         lines = line_items.select { |item| item.treatment == treatment }
-        next included_bucket(treatment, lines) if @prices_include_isv
-
-        gross    = Money.sum(lines.map(&:gross), currency: @currency).round_statutory
-        discount = Money.sum(lines.map(&:discount), currency: @currency).round_statutory
-
-        # Rounded once here, then taxed — so the printed ISV equals the printed
-        # rate applied to the printed base.
-        base = Money.sum(lines.map(&:taxable_base), currency: @currency).round_statutory
-        isv  = (base * treatment.rate).round_statutory
-
-        Bucket.new(treatment: treatment, gross: gross, discount: discount, base: base, isv: isv).freeze
+        bucket = @prices_include_isv ? included_bucket(treatment, lines) : excluded_bucket(treatment, lines)
+        close(bucket, @closing[treatment.key])
       end.freeze
+    end
+
+    def excluded_bucket(treatment, lines)
+      gross    = Money.sum(lines.map(&:gross), currency: @currency).round_statutory
+      discount = Money.sum(lines.map(&:discount), currency: @currency).round_statutory
+
+      # Rounded once here, then taxed — so the printed ISV equals the printed
+      # rate applied to the printed base.
+      base = Money.sum(lines.map(&:taxable_base), currency: @currency).round_statutory
+      isv  = (base * treatment.rate).round_statutory
+
+      Bucket.new(treatment: treatment, gross: gross, discount: discount, base: base, isv: isv).freeze
+    end
+
+    # The closing split replaces base and ISV. The discount shown stays the
+    # same and the gross moves with the base, so Subtotal − Descuentos still
+    # gives the base.
+    def close(bucket, closing)
+      return bucket if closing.nil? || bucket.empty?
+
+      base = closing.fetch(:base)
+      isv = closing.fetch(:isv)
+      if @prices_include_isv && base + isv != bucket.total
+        raise ValidationError,
+              "el cierre de #{bucket.treatment} (base #{base} + ISV #{isv}) no suma el total de sus líneas " \
+              "(#{bucket.total})"
+      end
+      raise ValidationError, "el cierre de #{bucket.treatment} no puede ser negativo" if base.negative? || isv.negative?
+
+      Bucket.new(treatment: bucket.treatment, gross: base + bucket.discount, discount: bucket.discount,
+                 base: base, isv: isv).freeze
     end
 
     # Prices with ISV included: the tax is taken out of the amount paid, never
@@ -154,8 +190,8 @@ module Invoicehn
     def included_bucket(treatment, lines)
       divisor = BigDecimal(1) + treatment.rate
 
-      total = Money.sum(lines.map { |item| item.taxable_base.round_statutory }, currency: @currency)
-      gross_paid = Money.sum(lines.map { |item| item.gross.round_statutory }, currency: @currency)
+      total = Money.sum(lines.map(&:included_value), currency: @currency)
+      gross_paid = Money.sum(lines.map(&:included_gross), currency: @currency)
 
       base  = (total / divisor).round_statutory
       isv   = total - base

@@ -213,8 +213,11 @@ module Invoicehn
 
         rows += rest.map { |line| "  #{line}" }
         rows << "  (#{item.treatment.label})"
+        rows << "  Ajuste por redondeo: #{signed(item.adjustment)}" if item.adjusted?
         rows
       end
+
+      def signed(money) = "#{"+" if money.positive?}#{money.to_fixed}"
 
       def wrap_words(text, limit)
         words = text.to_s.split

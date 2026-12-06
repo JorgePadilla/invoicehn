@@ -5,6 +5,48 @@ Este proyecto sigue [Versionado Semántico](https://semver.org/lang/es/).
 
 ## [Sin publicar]
 
+## [0.4.0] — 2026-12-06
+
+Notas de Crédito que suman exacto lo que cobró la factura.
+
+### Agregado
+
+- **Saldo de la factura** (`Invoicehn::CreditBalance`). Si el store responde
+  al nuevo método opcional `credit_notes_for(correlative)`, `issue_credit_note`
+  compara la nota con las notas ya emitidas sobre la factura (sin contar las
+  anuladas). Rechaza la nota si devuelve de una línea más cantidad de la que
+  queda, o más dinero del que queda en una tarifa o en total. La revisión
+  corre dentro del bloque de `allocate`, así que una nota rechazada no consume
+  número. `Issuance#credit_balance(correlative)` dice lo que queda.
+- **Ajuste por redondeo de línea** (`LineItem#adjustment`, a lo más ±L 0.02,
+  sólo en notas de crédito con precios con ISV incluido). Cada línea de una nota
+  vale `round(V × (C + q) ÷ Q) − W`. V y Q son el valor y la cantidad de la
+  línea en la factura; C y W, lo que ya acreditaron las notas anteriores; q, lo
+  que se devuelve ahora. La diferencia con `round(cantidad × precio −
+  descuento)` es el ajuste. Ejemplo: 1.25 lb a L 33.33 se facturaron en
+  L 41.66, y cinco notas de 0.25 lb sumaban L 41.65; ahora suman L 41.66. El
+  ajuste se imprime junto a la línea y se guarda en el JSON (`"adjustment"`).
+  Las líneas se emparejan por descripción, precio unitario y tratamiento. Una
+  línea que no está en la factura (una rebaja, por ejemplo) sólo cuenta contra
+  el total.
+- **Cierre por tarifa** (`Invoice#rate_closing`, `"rate_closing"` en el JSON).
+  La nota que devuelve lo último de todas las líneas de una tarifa toma la base
+  y el ISV que dejaron la factura y las notas anteriores. Así la factura y sus
+  notas suman cero también por tarifa, y no sólo en el total. Funciona con
+  precios con o sin ISV incluido.
+- **Contrato del store:** `credit_notes_for` es opcional. Si el store lo tiene,
+  `assert_store_contract` revisa su firma y `StoreContract` revisa que liste
+  las notas de la factura. Hay una prueba nueva de que el ajuste y el cierre
+  vuelven iguales del store.
+
+### Compatibilidad
+
+- Los documentos de la 0.3 se leen igual y su `to_h` no cambia. `adjustment` y
+  `rate_closing` sólo se escriben cuando existen.
+- Con un store que no tiene `credit_notes_for`, las notas se emiten igual que en
+  la 0.3: sin control de saldo y sin ajustes.
+- Una factura (01) o una nota de débito (07) con ajuste o cierre se rechaza.
+
 ## [0.3.0] — 2026-12-05
 
 Precios con ISV incluido, para puntos de venta que trabajan con el precio de

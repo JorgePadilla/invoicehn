@@ -8,6 +8,13 @@ module Invoicehn
   # de Débito (tipo 07). The type is the one the correlative declares (Art. 10
   # num. 7 lit. c; Arts. 25 and 27 num. 5 lit. c).
   #
+  # A Nota de Crédito issued against a Factura in the store may also carry a
+  # rounding adjustment on its lines (LineItem#adjustment) and the base and ISV
+  # of the rates it closes (`rate_closing`, see TaxSummary). Issuance computes
+  # both from the earlier notes (CreditBalance) so that the notes add up to
+  # what the Factura charged; they are stored with the document, so a reloaded
+  # note shows the same figures.
+  #
   # The three share their content: issuer, CAI, rango, fecha límite,
   # correlative, customer, detail lines, ISV by rate and total in words. A note
   # adds what Arts. 26 and 28 require at the moment of issue: the data of the
@@ -27,12 +34,12 @@ module Invoicehn
 
     attr_reader :correlative, :issuer, :customer, :authorization, :line_items,
                 :issue_date, :currency, :exchange_rate, :status,
-                :annulment_reason, :annulled_at, :notes, :reference, :motivo
+                :annulment_reason, :annulled_at, :notes, :reference, :motivo, :rate_closing
 
     def initialize(correlative:, issuer:, customer:, authorization:, line_items:,
                    issue_date: nil, currency: "HNL", exchange_rate: nil,
                    status: STATUS_ISSUED, annulment_reason: nil, annulled_at: nil,
-                   notes: nil, reference: nil, motivo: nil, prices_include_isv: false)
+                   notes: nil, reference: nil, motivo: nil, prices_include_isv: false, rate_closing: nil)
       @correlative   = correlative.is_a?(Correlative) ? correlative : Correlative.parse(correlative)
       @issuer        = issuer
       @customer      = customer
@@ -48,14 +55,17 @@ module Invoicehn
       @reference     = coerce_reference(reference)
       @motivo        = motivo.to_s.strip
       @prices_include_isv = prices_include_isv ? true : false
+      @rate_closing = coerce_closing(rate_closing)
 
       if !note? && (@reference || !@motivo.empty?)
         raise ValidationError,
               "sólo las notas de crédito y de débito llevan documento de referencia y motivo " \
               "(Arts. 26 y 28 num. 3 y 4); #{@correlative} es #{document_name}"
       end
+      check_settlement!
 
-      @summary = TaxSummary.new(@line_items, currency: @currency, prices_include_isv: @prices_include_isv)
+      @summary = TaxSummary.new(@line_items, currency: @currency, prices_include_isv: @prices_include_isv,
+                                             closing: @rate_closing)
       freeze
     end
 
@@ -70,7 +80,7 @@ module Invoicehn
     # ISV, what the consumer pays for it, rounded to centavos; otherwise its
     # taxable base. LineItem#isv and #total assume prices without ISV.
     def line_value(item)
-      @prices_include_isv ? item.taxable_base.round_statutory : item.taxable_base
+      @prices_include_isv ? item.included_value : item.taxable_base
     end
 
     def subtotal  = @summary.subtotal
@@ -158,7 +168,8 @@ module Invoicehn
         "notes" => @notes,
         "reference" => @reference&.to_h,
         "motivo" => (@motivo unless @motivo.empty?),
-        "prices_include_isv" => (true if @prices_include_isv)
+        "prices_include_isv" => (true if @prices_include_isv),
+        "rate_closing" => (closing_to_h unless @rate_closing.empty?)
       }.compact
     end
 
@@ -178,7 +189,8 @@ module Invoicehn
         notes: hash["notes"],
         reference: DocumentReference.from_h(hash["reference"]),
         motivo: hash["motivo"],
-        prices_include_isv: hash["prices_include_isv"] == true
+        prices_include_isv: hash["prices_include_isv"] == true,
+        rate_closing: hash["rate_closing"]
       )
     end
 
@@ -195,8 +207,48 @@ module Invoicehn
         issue_date: @issue_date, currency: @currency, exchange_rate: @exchange_rate,
         status: @status, annulment_reason: @annulment_reason,
         annulled_at: @annulled_at, notes: @notes, reference: @reference,
-        motivo: @motivo, prices_include_isv: @prices_include_isv, **changes
+        motivo: @motivo, prices_include_isv: @prices_include_isv, rate_closing: @rate_closing, **changes
       )
+    end
+
+    # Rounding adjustments and closing figures only exist to make Notas de
+    # Crédito add up to their Factura; anywhere else they would be a hidden
+    # price change.
+    def check_settlement!
+      adjusted = @line_items.any?(&:adjusted?)
+      return unless adjusted || !@rate_closing.empty?
+
+      unless credit_note?
+        raise ValidationError,
+              "sólo una nota de crédito lleva ajuste por redondeo o cierre por tarifa; " \
+              "#{@correlative} es #{document_name}"
+      end
+      return unless adjusted && !@prices_include_isv
+
+      raise ValidationError,
+            "el ajuste por redondeo de línea sólo aplica con precios con ISV incluido; sin ISV el valor de la " \
+            "línea no se redondea"
+    end
+
+    def closing_to_h
+      @rate_closing.sort_by { |key, _| TaxTreatment.all.index { |t| t.key == key } }.to_h do |key, figures|
+        [key.to_s, { "base" => figures.fetch(:base).to_h, "isv" => figures.fetch(:isv).to_h }]
+      end
+    end
+
+    # { gravado_15: { base: Money, isv: Money } }, from that or its JSON form.
+    def coerce_closing(value)
+      return {}.freeze if value.nil? || value.empty?
+      raise ValidationError, "el cierre por tarifa debe ser un Hash: #{value.inspect}" unless value.is_a?(Hash)
+
+      value.to_h do |key, figures|
+        figures = figures.transform_keys(&:to_sym)
+        money = ->(v) { v.is_a?(Money) ? v : Money.from_h(v) }
+        [TaxTreatment.fetch(key).key,
+         { base: money.call(figures.fetch(:base)), isv: money.call(figures.fetch(:isv)) }.freeze]
+      end.freeze
+    rescue KeyError, NoMethodError, ArgumentError
+      raise ValidationError, "cierre por tarifa inválido: #{value.inspect}"
     end
 
     def coerce_reference(value)

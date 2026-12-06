@@ -60,6 +60,7 @@ module Invoicehn
 
       @sequence.allocate(identifier) do |correlative|
         authorization = pick_authorization(identifier, correlative, issue_date)
+        line_items, rate_closing = settle_credit(correlative, original, line_items)
 
         document = Invoice.new(
           correlative: correlative,
@@ -73,7 +74,8 @@ module Invoicehn
           notes: notes,
           reference: reference,
           motivo: motivo,
-          prices_include_isv: prices_include_isv
+          prices_include_isv: prices_include_isv,
+          rate_closing: rate_closing
         )
 
         document.validate!(on: issue_date)
@@ -83,6 +85,13 @@ module Invoicehn
 
     # A Nota de Crédito (tipo 06, Arts. 25-26): returns, discounts granted after
     # the sale, or the reversal of an operation (Art. 4 num. 32).
+    #
+    # When the Factura is in the store and the store lists the notes issued
+    # against it (`credit_notes_for`), the note is checked and settled against
+    # them inside the allocator's block (CreditBalance): it cannot return more
+    # of a line, a rate or the total than is left, its lines carry the rounding
+    # adjustment that keeps the notes adding up to the Factura, and the note that
+    # returns the last of a rate takes the base and ISV that are left.
     def issue_credit_note(reference:, motivo:, customer:, line_items:,
                           identifier: CREDIT_NOTE_IDENTIFIER, **options)
       assert_type!(identifier, Correlative::NOTA_DE_CREDITO)
@@ -97,6 +106,15 @@ module Invoicehn
       assert_type!(identifier, Correlative::NOTA_DE_DEBITO)
       issue(customer: customer, line_items: line_items, identifier: identifier,
             reference: reference, motivo: motivo, **options)
+    end
+
+    # What is left to credit on a Factura in the store, or nil when the store
+    # cannot list its notes (`credit_notes_for`).
+    def credit_balance(correlative)
+      return nil unless @store.respond_to?(:credit_notes_for)
+
+      invoice = @store.find(correlative)
+      CreditBalance.new(invoice, @store.credit_notes_for(invoice.correlative))
     end
 
     # Art. 41 — annulment. The correlativo stays consumed; the sequence never
@@ -151,6 +169,16 @@ module Invoicehn
     private
 
     def default_config = (@config ||= Config.new) # rubocop:disable Naming/MemoizedInstanceVariableName
+
+    # Notes against a Factura of the store, when the store lists its notes.
+    # Runs inside the allocator's block, so two notes on the same series
+    # cannot both take what is left.
+    def settle_credit(correlative, original, line_items)
+      return [line_items, nil] unless correlative.credit_note? && original&.factura?
+      return [line_items, nil] unless @store.respond_to?(:credit_notes_for)
+
+      CreditBalance.new(original, @store.credit_notes_for(original.correlative)).settle(Array(line_items))
+    end
 
     # Saves, then posts to the ledger. If posting fails — for any reason,
     # including an interrupt — the document is deleted again, so the store

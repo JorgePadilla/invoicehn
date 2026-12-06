@@ -460,6 +460,24 @@ Art. 26 num. 3 lit. b; la lista está en el Art. 6). La Nota de Débito admite
 *"el Comprobante Fiscal o el documento"* (Art. 28 num. 3 lit. b). Ninguno de
 los artículos fija un monto máximo para la nota, y la gema no inventa uno.
 
+### Saldo de las notas de crédito (0.4)
+
+Si el store tiene `credit_notes_for`, la Nota de Crédito se revisa contra la
+factura y contra las notas que ya se emitieron sobre ella
+(`Invoicehn::CreditBalance`):
+
+- Se rechaza si devuelve más cantidad de una línea, o más dinero de una tarifa
+  o del total, de lo que queda.
+- Con precios con ISV incluido, cada línea lleva un **ajuste por redondeo** de
+  a lo más ±L 0.02. Por ejemplo, 1.25 lb a L 33.33 se facturaron en L 41.66:
+  cinco notas de 0.25 lb suman L 41.66, no L 41.65. El ajuste se imprime junto
+  a la línea.
+- La nota que devuelve lo último de una tarifa toma la base y el ISV que
+  quedan, así que la factura y sus notas también cuadran por tarifa.
+
+Ninguno de los dos cambia el total que el cliente pagó. Sólo reparten los
+centavos de redondeo entre las notas, y sólo una Nota de Crédito los lleva.
+
 La Nota de Crédito imprime en blanco los campos de quien la recibe (nombres,
 identidad y firma, Art. 26 num. 7), que se llenan a mano al entregarla.
 
@@ -582,6 +600,7 @@ sistema de archivos: no construye `Config` ni lee `~/.invoicehn`.
 | `delete_document(document)` → `document` | Borra el documento. `Issuance` lo llama **sólo** para deshacer una emisión cuyo asiento contable falló (dentro del bloque de `allocate`) o una anulación cuyo asiento falló (borra la forma ANULADA y vuelve a guardar la emitida). |
 | `find(correlative)` → `Invoice` | El documento con ese correlativo (`String` o `Correlative`); `Invoicehn::DocumentNotFound` si no existe. `find(c).to_h` debe ser igual a lo guardado, incluidos `reference` y `motivo` de las notas. |
 | `exists?(correlative)` → `Boolean` | |
+| `credit_notes_for(correlative)` → `Array<Invoice>` *(opcional, 0.4)* | Las notas de crédito cuya referencia es `correlative`. La gema descarta las anuladas. Con este método, `issue_credit_note` controla el saldo de la factura y ajusta el redondeo para que las notas sumen lo cobrado (ver «Saldo de las notas de crédito»). Sin él, las notas se emiten como en la 0.3. |
 
 La CLI usa además `save_issuer`, `authorizations`, `add_authorization`, `all(from:, to:)`, `settings` y `save_settings`; una aplicación que no use la CLI no los necesita.
 
